@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Not So Boring Auntie — Buffer Batch Scheduler</title>
+<meta name="description" content="Batch-schedule 10-second Bible videos to YouTube Shorts, Instagram Reels and TikTok via Buffer.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">Not So Boring Auntie</p>
+    <h1>Buffer Batch Scheduler</h1>
+    <p class="sub">Pick the next 5 or 10 Bible videos, check the captions, dry-run, then schedule to YouTube, Instagram and TikTok in one go. No daily AI tokens — this page does the boring bits itself.</p>
+    <div class="hero-badges">
+      <span>Batch 5 / 10</span><span>Buffer Free-plan friendly</span><span>Dry Run first</span><span>Key stays in your browser</span>
+    </div>
+  </div>
+</header>
+
+<nav class="tabs wrap" aria-label="Sections">
+  <button class="tab active" data-tab="setup">1 · Setup</button>
+  <button class="tab" data-tab="calendar">2 · Calendar</button>
+  <button class="tab" data-tab="schedule">3 · Schedule</button>
+  <button class="tab" data-tab="generator">4 · Caption generator</button>
+  <button class="tab" data-tab="results">5 · Results</button>
+</nav>
+
+<main class="wrap">
+  <!-- SETUP -->
+  <section id="tab-setup" class="panel active">
+    <h2>Connect Buffer</h2>
+    <p class="hint">In Buffer, go to <strong>Settings → API</strong> and create a personal API key with posts + assets read/write permissions. Paste it here — it is stored <strong>only in this browser's localStorage</strong>, never in the code and never sent anywhere except Buffer.</p>
+    <label>Buffer API key
+      <span class="row">
+        <input id="apiKey" type="password" autocomplete="off" placeholder="Paste Buffer API key">
+        <button id="toggleKey" type="button" class="btn ghost">Show</button>
+      </span>
+    </label>
+    <div class="row wrap-row">
+      <button id="saveKey" class="btn">Save key in this browser</button>
+      <button id="testConnection" class="btn primary">Test connection / load channels</button>
+      <button id="clearKey" class="btn ghost danger">Forget key</button>
+    </div>
+    <div id="connectionStatus" class="status" role="status"></div>
+    <div id="channelMap"></div>
+
+    <h3>Calendar sheet</h3>
+    <label>Google Sheet ID
+      <input id="sheetId" type="text" placeholder="Paste your Google Sheet ID">
+    </label>
+    <p class="hint">The sheet must be shared as “Anyone with the link can view” for the in-browser CSV fetch to work. If it is private, export it as CSV (File → Download → CSV) and upload the file in the Calendar tab instead.</p>
+    <button id="saveSheet" class="btn">Save sheet ID</button>
+    <span id="sheetSaved" class="ok"></span>
+  </section>
+
+  <!-- CALENDAR -->
+  <section id="tab-calendar" class="panel">
+    <h2>Import the posting calendar</h2>
+    <div class="row wrap-row">
+      <button id="fetchSheet" class="btn primary">Fetch from Google Sheet</button>
+      <label class="btn ghost file-btn">Upload CSV file<input id="csvFile" type="file" accept=".csv,text/csv" hidden></label>
+      <span class="seg" role="group" aria-label="Batch size">
+        <button class="seg-btn active" data-batch="5">Next 5</button>
+        <button class="seg-btn" data-batch="10">Next 10</button>
+      </span>
+      <button id="selectNext" class="btn">Auto-select next batch</button>
+    </div>
+    <div id="importStatus" class="status" role="status"></div>
+
+    <div class="row wrap-row filters">
+      <label>Status filter
+        <select id="statusFilter">
+          <option value="">All statuses</option>
+          <option>Planned</option><option>Prepared</option>
+          <option>Scheduled</option><option>Posted</option>
+        </select>
+      </label>
+      <label>Search <input id="searchBox" type="search" placeholder="S001, Scripture, Psalm…"></label>
+      <span id="selectionSummary" class="pill"></span>
+    </div>
+
+    <div class="table-scroll">
+      <table id="calendarTable">
+        <thead><tr>
+          <th></th><th>ID</th><th>Batch</th><th>Category</th><th>Publish</th>
+          <th>Video</th><th>IG</th><th>YT</th><th>TikTok</th><th>Notes</th>
+        </tr></thead>
+        <tbody><tr><td colspan="10" class="empty">No rows yet — fetch the sheet or upload a CSV.</td></tr></tbody>
+      </table>
+    </div>
+    <p class="hint">Auto-select picks the next rows whose statuses are <strong>Planned</strong> or <strong>Prepared</strong>, skipping anything already Posted or Scheduled. Tick/untick to adjust.</p>
+    <button class="btn primary next-tab" data-goto="schedule">Review selected batch →</button>
+  </section>
+
+  <!-- SCHEDULE -->
+  <section id="tab-schedule" class="panel">
+    <h2>Review &amp; schedule the batch</h2>
+    <p class="hint">Times are Singapore time (SGT). Default is 19:30 on weekdays. Edit anything before sending — nothing is uploaded until you press Schedule, and Dry Run sends nothing at all.</p>
+    <div id="validationPanel" class="validation"></div>
+    <div id="batchEditor"></div>
+
+    <div class="row wrap-row sticky-actions">
+      <label class="check"><input id="dryRun" type="checkbox" checked> Dry Run (show payloads, send nothing)</label>
+      <button id="runSchedule" class="btn primary big">Run batch</button>
+    </div>
+    <div id="scheduleStatus" class="status" role="status"></div>
+    <details id="payloadDetails" hidden>
+      <summary>Payloads / API responses</summary>
+      <pre id="payloadLog"></pre>
+    </details>
+  </section>
+
+  <!-- GENERATOR -->
+  <section id="tab-generator" class="panel">
+    <h2>Batch caption generator <span class="pill">offline · no AI</span></h2>
+    <p class="hint">Template-based captions in your existing style. Generate a batch, add them as Planned rows, export CSV to paste into the sheet. Add the Drive video link after rendering/uploading each clip.</p>
+    <div class="grid2">
+      <label>Category
+        <select id="genCategory"><option>Scripture</option><option>Prayer</option><option>Calm</option></select>
+      </label>
+      <label>Verse reference / topic
+        <input id="genRef" type="text" placeholder="Psalm 46:10">
+      </label>
+    </div>
+    <label>Verse text or one-line encouragement
+      <textarea id="genLine" rows="2" placeholder="Be still, and know that I am God."></textarea>
+    </label>
+    <div class="row wrap-row">
+      <button id="genOne" class="btn primary">Generate captions</button>
+      <button id="genFromList" class="btn">Generate next 10 from built-in verse list</button>
+    </div>
+    <div id="genOutput"></div>
+    <h3>Built-in verse list</h3>
+    <div id="verseList" class="verse-list"></div>
+  </section>
+
+  <!-- RESULTS -->
+  <section id="tab-results" class="panel">
+    <h2>Results — paste back into the sheet</h2>
+    <p class="hint">After a real (non-dry-run) batch, this box holds a CSV summary: Content ID, new statuses and Buffer post IDs. Copy it and update the sheet, or download it.</p>
+    <textarea id="resultsCsv" rows="10" placeholder="Results will appear here after scheduling."></textarea>
+    <div class="row wrap-row">
+      <button id="copyResults" class="btn primary">Copy to clipboard</button>
+      <button id="downloadResults" class="btn">Download CSV</button>
+      <span id="copyStatus" class="ok"></span>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>Built for batch days: 5 or 10 at a time, because Buffer's free plan queues 10 posts per channel. Always Dry Run first after any change.</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
