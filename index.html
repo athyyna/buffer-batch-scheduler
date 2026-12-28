@@ -46,6 +46,14 @@
     <div id="connectionStatus" class="status" role="status"></div>
     <div id="channelMap"></div>
 
+    <h3>Proxy URL</h3>
+    <label>Cloudflare Worker proxy URL
+      <input id="proxyUrl" type="text" placeholder="https://buffer-proxy.your-name.workers.dev">
+    </label>
+    <p class="hint">Buffer blocks direct browser calls, so requests go through your own tiny Cloudflare Worker proxy (<code>buffer-proxy-worker.js</code> in the repo). The proxy stores nothing — your key passes through it to Buffer on each request. Leave blank only if Buffer ever allows direct browser calls.</p>
+    <button id="saveProxy" class="btn">Save proxy URL</button>
+    <span id="proxySaved" class="ok"></span>
+
     <h3>Calendar sheet</h3>
     <label>Google Sheet ID
       <input id="sheetId" type="text" placeholder="Paste your Google Sheet ID">

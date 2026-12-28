@@ -186,7 +186,7 @@ if (typeof module !== 'undefined' && module.exports) {
 /* ---------- browser app ---------- */
 if (typeof document !== 'undefined') {
   const $ = id => document.getElementById(id);
-  const LS = { key: 'bufferApiKey', sheet: 'bufferSheetId', channels: 'bufferChannels' };
+  const LS = { key: 'bufferApiKey', sheet: 'bufferSheetId', channels: 'bufferChannels', proxy: 'bufferProxyUrl' };
   let rows = [];              // calendar rows
   let selected = new Set();   // content IDs
   let batchSize = 5;
@@ -232,20 +232,33 @@ if (typeof document !== 'undefined') {
     localStorage.setItem(LS.sheet, $('sheetId').value.trim());
     $('sheetSaved').textContent = 'Saved ✓';
   });
+  if (localStorage.getItem(LS.proxy)) $('proxyUrl').value = localStorage.getItem(LS.proxy);
+  $('saveProxy').addEventListener('click', () => {
+    localStorage.setItem(LS.proxy, $('proxyUrl').value.trim().replace(/\/+$/, ''));
+    $('proxySaved').textContent = 'Saved ✓';
+  });
 
   const apiKey = () => ($('apiKey').value.trim() || localStorage.getItem(LS.key) || '');
+  // Buffer sends no CORS headers, so browser calls go through Athena's own
+  // Cloudflare Worker proxy (buffer-proxy-worker.js) when a proxy URL is set.
+  const proxyBase = () => (($('proxyUrl') && $('proxyUrl').value.trim()) ||
+    localStorage.getItem(LS.proxy) || '').replace(/\/+$/, '');
+  const graphqlUrl = () => proxyBase() ? proxyBase() + '/graphql' : 'https://api.buffer.com';
+  const uploadsUrl = path => proxyBase() ? proxyBase() + path : 'https://uploads.buffer.com' + path;
 
   async function bufferGraphQL(query, variables) {
     let res;
     try {
-      res = await fetch('https://api.buffer.com', {
+      res = await fetch(graphqlUrl(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey() },
         body: JSON.stringify({ query, variables: variables || {} })
       });
     } catch (e) {
-      throw new Error('Network/CORS error reaching api.buffer.com (' + e.message + '). ' +
-        'If this persists, Buffer may not allow browser calls from this origin — host the page on your GitHub Pages domain and retry, or check the Buffer API Explorer.');
+      throw new Error('Network/CORS error reaching Buffer (' + e.message + '). ' +
+        (proxyBase()
+          ? 'Check the proxy URL in Setup is your deployed Worker URL, then retry.'
+          : 'Buffer blocks direct browser calls — deploy buffer-proxy-worker.js as a Cloudflare Worker and paste its URL into Setup under Proxy URL.'));
     }
     const text = await res.text();
     let json; try { json = JSON.parse(text); } catch (e) { json = { raw: text }; }
@@ -255,53 +268,48 @@ if (typeof document !== 'undefined') {
     return json.data;
   }
 
-  // VERIFY field names in Buffer API Explorer. We try the researched shape
-  // first, then a flatter fallback, and map whatever comes back by service.
-  const CHANNEL_QUERIES = [
-    `query { account { organizations { id name channels { id name service } } } }`,
-    `query { organizations { id name channels { id name service } } }`,
-    `query { account { id organizations { id name } } channels { id name service organizationId } }`
-  ];
-
-  function harvestChannels(node, found) {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) { node.forEach(n => harvestChannels(n, found)); return; }
-    if (node.id && node.service) found.push(node);
-    Object.values(node).forEach(v => harvestChannels(v, found));
-  }
+  // Buffer docs (Dec 2026): first account { organizations { id } }, then
+  // channels(input: { organizationId }) per organization.
+  const ORG_QUERY = `query GetOrganizations { account { organizations { id name } } }`;
+  const CHANNELS_QUERY = `query GetChannels($organizationId: OrganizationId!) {
+    channels(input: { organizationId: $organizationId }) { id name service }
+  }`;
 
   $('testConnection').addEventListener('click', async () => {
     if (!apiKey()) { setStatus($('connectionStatus'), 'Paste your Buffer API key first (Buffer → Settings → API).', 'error'); return; }
     localStorage.setItem(LS.key, apiKey());
+    if (proxyBase()) localStorage.setItem(LS.proxy, proxyBase());
     setStatus($('connectionStatus'), 'Contacting Buffer…');
-    let lastErr = null;
-    for (const q of CHANNEL_QUERIES) {
-      try {
-        const data = await bufferGraphQL(q);
-        const found = []; harvestChannels(data, found);
-        if (!found.length) { lastErr = new Error('Connected, but no channels found in response: ' + JSON.stringify(data).slice(0, 300)); continue; }
-        channels = {};
-        found.forEach(ch => {
-          const svc = String(ch.service).toLowerCase();
-          if (svc.includes('youtube')) channels.youtube = ch;
-          else if (svc.includes('instagram')) channels.instagram = ch;
-          else if (svc.includes('tiktok')) channels.tiktok = ch;
-        });
-        localStorage.setItem(LS.channels, JSON.stringify(channels));
-        renderChannels();
-        const missing = ['youtube', 'instagram', 'tiktok'].filter(k => !channels[k]);
-        setStatus($('connectionStatus'),
-          'Connected ✓ Mapped ' + Object.keys(channels).join(', ') + '.' +
-          (missing.length ? ' Missing: ' + missing.join(', ') + ' — connect them in Buffer first.' : ' All three channels ready.'),
-          missing.length ? 'warn' : '');
-        return;
-      } catch (e) { lastErr = e; }
+    try {
+      const orgData = await bufferGraphQL(ORG_QUERY);
+      const orgs = (orgData && orgData.account && orgData.account.organizations) || [];
+      if (!orgs.length) throw new Error('Connected, but no organizations found for this key.');
+      const found = [];
+      for (const org of orgs) {
+        const data = await bufferGraphQL(CHANNELS_QUERY, { organizationId: org.id });
+        ((data && data.channels) || []).forEach(ch => found.push(ch));
+      }
+      if (!found.length) throw new Error('Connected, but no channels found in your organization(s).');
+      channels = {};
+      found.forEach(ch => {
+        const svc = String(ch.service).toLowerCase();
+        if (svc.includes('youtube')) channels.youtube = ch;
+        else if (svc.includes('instagram')) channels.instagram = ch;
+        else if (svc.includes('tiktok')) channels.tiktok = ch;
+      });
+      localStorage.setItem(LS.channels, JSON.stringify(channels));
+      renderChannels();
+      const missing = ['youtube', 'instagram', 'tiktok'].filter(k => !channels[k]);
+      setStatus($('connectionStatus'),
+        'Connected ✓ Mapped ' + Object.keys(channels).join(', ') + '.' +
+        (missing.length ? ' Missing: ' + missing.join(', ') + ' — connect them in Buffer first.' : ' All three channels ready.'),
+        missing.length ? 'warn' : '');
+    } catch (e) {
+      setStatus($('connectionStatus'),
+        'Could not load channels. ' + e.message +
+        '\nCheck: key copied fully, account/posts/assets permissions enabled, proxy URL saved, and the account owns the channels.',
+        'error');
     }
-    setStatus($('connectionStatus'),
-      'Could not load channels. ' + (lastErr ? lastErr.message : '') +
-      '\nCheck: key copied fully, posts/assets permissions enabled, and the account owns the channels. ' +
-      'If Buffer rejects the query shape, open the Buffer API Explorer, run the account/channels query there, and adjust CHANNEL_QUERIES in app.js.',
-      'error');
   });
 
   function renderChannels() {
@@ -482,7 +490,7 @@ if (typeof document !== 'undefined') {
   // https://uploads.buffer.com/uploads/url with the source URL, returns an
   // asset with an id. We accept several response shapes defensively.
   async function uploadFromUrl(url) {
-    const res = await fetch('https://uploads.buffer.com/uploads/url', {
+    const res = await fetch(uploadsUrl('/uploads/url'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey() },
       body: JSON.stringify({ url })
@@ -502,7 +510,7 @@ if (typeof document !== 'undefined') {
   async function uploadLocalFile(file) {
     const form = new FormData();
     form.append('file', file);
-    const res = await fetch('https://uploads.buffer.com/uploads', {
+    const res = await fetch(uploadsUrl('/uploads'), {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + apiKey() },
       body: form
@@ -517,7 +525,10 @@ if (typeof document !== 'undefined') {
   }
 
   const CREATE_POST = `mutation CreatePost($input: CreatePostInput!) {
-    createPost(input: $input) { id status dueAt channelId }
+    createPost(input: $input) {
+      ... on PostActionSuccess { post { id status dueAt channelId } }
+      ... on MutationError { message }
+    }
   }`;
   // VERIFY: return-field names + metadata enums in Buffer API Explorer.
   // YouTube categoryId 22 = People & Blogs (safe default for Shorts).
@@ -584,7 +595,9 @@ if (typeof document !== 'undefined') {
           }
           try {
             const data = await bufferGraphQL(CREATE_POST, { input });
-            const post = data && (data.createPost || data);
+            if (data && data.createPost && data.createPost.message)
+              throw new Error('Buffer rejected the post: ' + data.createPost.message);
+            const post = data && data.createPost && (data.createPost.post || data.createPost);
             outcome[idKey] = (post && post.id) || '';
             outcome[statusKey] = 'Scheduled';
             log.push({ id: b.id, platform, response: data });

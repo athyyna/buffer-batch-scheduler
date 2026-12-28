@@ -14,6 +14,7 @@ calendar, picks the next batch, and talks to Buffer's API from the browser.
 | `app.js` | All logic: CSV import, batch selection, Buffer GraphQL + uploads, caption templates |
 | `sample-calendar.csv` | Tiny sample in the sheet's format, for testing import |
 | `test.js` | Node tests for CSV parsing, eligibility, Drive IDs, SGT→UTC, captions |
+| `buffer-proxy-worker.js` | Cloudflare Worker CORS proxy (Buffer blocks direct browser calls) |
 
 ## How Athena uses it (batch day)
 
@@ -52,6 +53,21 @@ reference + line — or generate the next 10 from the built-in verse list — an
 get Instagram / YouTube / TikTok captions in the existing style. Add them to
 the calendar as Planned rows, or export CSV for the sheet. Add each Drive
 video link after rendering the clip.
+
+## Proxy (required — Buffer blocks direct browser calls)
+
+Buffer's API sends no CORS headers and its docs say calls should come from a
+server, not a browser, so the page cannot call `api.buffer.com` directly
+(you'll see "Network/CORS error … Failed to fetch"). The fix is your own tiny
+Cloudflare Worker:
+
+1. Cloudflare dashboard → **Workers & Pages → Create → Worker**, paste
+   `buffer-proxy-worker.js`, **Deploy** (free tier is plenty).
+2. Copy the worker URL (`https://….workers.dev`) into the scheduler's
+   **Setup → Proxy URL** and save.
+3. The proxy only accepts requests from `https://athyyna.github.io`, only
+   forwards to Buffer's GraphQL/upload endpoints, and stores nothing — the
+   API key passes through it on each request.
 
 ## Hosting (GitHub Pages)
 
@@ -100,10 +116,10 @@ payload before scheduling a real batch:
    type name (`CreatePostInput`).
 6. **`dueAt` format** — assumed ISO-8601 UTC; the app converts SGT (UTC+8)
    correctly either way, but confirm Buffer doesn't want an offset string.
-7. **CORS**: whether `api.buffer.com` / `uploads.buffer.com` accept browser
-   calls from a GitHub Pages origin. If blocked, the app shows a clear error;
-   the fix would be a tiny proxy (e.g. a Cloudflare Worker) holding no key —
-   the browser would still supply it per request.
+7. **CORS**: confirmed Dec 28, 2026 — Buffer blocks direct browser calls
+   ("Failed to fetch" from GitHub Pages). Solved with the Cloudflare Worker
+   proxy above; the browser supplies the key per request, the proxy stores
+   nothing.
 8. **Drive download links**: `drive.google.com/uc?export=download&id=…` works
    for link-shared files under Drive's virus-scan size threshold; large files
    may return an interstitial page instead of the video. The local-file
