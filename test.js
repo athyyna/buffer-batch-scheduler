@@ -23,6 +23,15 @@ assert.strictEqual(app.extractDriveId(rows[0].driveUrl), '1AbCdEfGhIjKlMnOpQrStU
 assert.ok(app.driveDownloadUrl(rows[0].driveUrl).includes('uc?export=download&id=1AbC'));
 assert.strictEqual(app.extractDriveId('https://example.com/nope'), null);
 
+// Sheet ID normalization: bare ID or full link both work
+assert.strictEqual(app.normalizeSheetId('1AbCdEfGhIjKlMnOpQrStUvWxYz012345'), '1AbCdEfGhIjKlMnOpQrStUvWxYz012345');
+assert.strictEqual(
+  app.normalizeSheetId('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit?usp=sharing'),
+  '1AbCdEfGhIjKlMnOpQrStUvWxYz012345');
+assert.strictEqual(app.normalizeSheetId('  https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345  '),
+  '1AbCdEfGhIjKlMnOpQrStUvWxYz012345');
+assert.strictEqual(app.normalizeSheetId('not a sheet'), '');
+
 // SGT -> UTC conversion (19:30 SGT = 11:30 UTC)
 assert.strictEqual(app.sgtToUtcIso('2026-12-28', '19:30'), '2026-12-28T11:30:00.000Z');
 assert.strictEqual(app.sgtToUtcIso('', '19:30'), null);

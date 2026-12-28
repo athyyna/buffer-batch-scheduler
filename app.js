@@ -110,6 +110,15 @@ const driveDownloadUrl = url => {
   return id ? 'https://drive.google.com/uc?export=download&id=' + id : null;
 };
 
+// Accept either a bare Google Sheet ID or the full Sheets link, and return
+// just the ID. Pasting the whole link used to produce a 404 on fetch.
+function normalizeSheetId(input) {
+  const s = String(input || '').trim();
+  const m = s.match(/spreadsheets\/d\/([A-Za-z0-9_-]{10,})/) || s.match(/\/d\/([A-Za-z0-9_-]{10,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{10,}$/.test(s) ? s : '';
+}
+
 // "2026-12-28" + "19:30" SGT (UTC+8, no DST) -> ISO UTC for Buffer dueAt.
 function sgtToUtcIso(dateStr, timeStr) {
   const m = String(dateStr || '').match(/(\d{4})-(\d{2})-(\d{2})/);
@@ -180,7 +189,7 @@ function generateCaptions(category, ref, line, seed) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { parseCSV, toCSV, rowsFromCSV, rowEligible, extractDriveId,
-    driveDownloadUrl, sgtToUtcIso, nextWeekdaySlots, generateCaptions, VERSES };
+    driveDownloadUrl, normalizeSheetId, sgtToUtcIso, nextWeekdaySlots, generateCaptions, VERSES };
 }
 
 /* ---------- browser app ---------- */
@@ -229,8 +238,10 @@ if (typeof document !== 'undefined') {
     setStatus($('connectionStatus'), 'Key forgotten on this browser.', 'warn');
   });
   $('saveSheet').addEventListener('click', () => {
-    localStorage.setItem(LS.sheet, $('sheetId').value.trim());
-    $('sheetSaved').textContent = 'Saved ✓';
+    const id = normalizeSheetId($('sheetId').value);
+    $('sheetId').value = id;
+    localStorage.setItem(LS.sheet, id);
+    $('sheetSaved').textContent = id ? 'Saved ✓' : 'That does not look like a Sheet ID or link.';
   });
   if (localStorage.getItem(LS.proxy)) $('proxyUrl').value = localStorage.getItem(LS.proxy);
   $('saveProxy').addEventListener('click', () => {
@@ -325,21 +336,31 @@ if (typeof document !== 'undefined') {
 
   /* ----- calendar import ----- */
   $('fetchSheet').addEventListener('click', async () => {
-    const id = $('sheetId').value.trim();
-    if (!id) { setStatus($('importStatus'), 'Enter the Google Sheet ID in Setup first.', 'error'); return; }
+    const id = normalizeSheetId($('sheetId').value);
+    if (!id) { setStatus($('importStatus'), 'Enter the Google Sheet ID or link in Setup first.', 'error'); return; }
+    $('sheetId').value = id;
+    localStorage.setItem(LS.sheet, id);
     setStatus($('importStatus'), 'Fetching sheet as CSV…');
-    const url = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(id) + '/gviz/tq?tqx=out:csv';
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const text = await res.text();
-      if (/^\s*</.test(text)) throw new Error('Google returned a web page, not CSV — the sheet is probably not shared as “Anyone with the link can view”.');
-      loadRows(text, 'Google Sheet');
-    } catch (e) {
-      setStatus($('importStatus'),
-        'Could not fetch the sheet (' + e.message + '). Fix sharing, or in Google Sheets use File → Download → CSV and upload it here instead.',
-        'error');
+    // Live fetch each time, so weekly edits to the sheet are picked up.
+    // Try the export endpoint first, then the gviz endpoint as a fallback.
+    const urls = [
+      'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(id) + '/export?format=csv',
+      'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(id) + '/gviz/tq?tqx=out:csv'
+    ];
+    let lastError = '';
+    for (const url of urls) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) { lastError = 'HTTP ' + res.status; continue; }
+        const text = await res.text();
+        if (/^\s*</.test(text)) { lastError = 'Google returned a web page, not CSV'; continue; }
+        loadRows(text, 'Google Sheet');
+        return;
+      } catch (e) { lastError = e.message; }
     }
+    setStatus($('importStatus'),
+      'Could not fetch the sheet (' + lastError + '). Check the ID/link in Setup and that the sheet is shared as “Anyone with the link can view”, then fetch again.',
+      'error');
   });
 
   $('csvFile').addEventListener('change', async e => {

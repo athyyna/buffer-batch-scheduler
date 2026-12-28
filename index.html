@@ -55,10 +55,10 @@
     <span id="proxySaved" class="ok"></span>
 
     <h3>Calendar sheet</h3>
-    <label>Google Sheet ID
-      <input id="sheetId" type="text" placeholder="Paste your Google Sheet ID">
+    <label>Google Sheet ID or link
+      <input id="sheetId" type="text" placeholder="Paste your Google Sheet ID or the full link">
     </label>
-    <p class="hint">The sheet must be shared as “Anyone with the link can view” for the in-browser CSV fetch to work. If it is private, export it as CSV (File → Download → CSV) and upload the file in the Calendar tab instead.</p>
+    <p class="hint">Paste either the ID or the whole sheet link — the app extracts the ID. The sheet must be shared as “Anyone with the link can view”; the Calendar tab then fetches it live each time, so weekly edits are picked up.</p>
     <button id="saveSheet" class="btn">Save sheet ID</button>
     <span id="sheetSaved" class="ok"></span>
   </section>
